@@ -9,6 +9,8 @@ struct TrackedAddon: Codable, Identifiable, Hashable {
     var fileDate: Date?
     var folders: [String]
     var websiteURL: String?
+    /// When Reforge last updated this addon on its own (auto-update); nil once you update it yourself.
+    var autoUpdatedAt: Date?
 }
 
 struct Config: Codable {
@@ -26,10 +28,12 @@ struct Config: Codable {
     var backgroundCheckHours: Int?
     /// Look for a newer Reforge on GitHub when the app opens; nil = on (see AppUpdate.swift).
     var checkAppUpdates: Bool?
+    /// Install updates as soon as they're found; nil = off (see Model.checkForUpdates).
+    var autoUpdate: Bool?
 
     enum CodingKeys: String, CodingKey {
         case legacyApiKey = "apiKey", addonsPath, gameVersionTypeId, allowPrerelease, addons, onboarded,
-             backgroundCheckHours, checkAppUpdates
+             backgroundCheckHours, checkAppUpdates, autoUpdate
     }
 }
 

@@ -72,6 +72,22 @@ final class E2EFixture {
         return url
     }
 
+    /// Changes config.json before the app starts (in `withReforge`'s `prepare`).
+    func editConfig(_ edit: (inout [String: Any]) -> Void) throws {
+        var c = config
+        edit(&c)
+        try write("config.json", c)
+    }
+
+    /// Changes one tracked addon's entry in config.json.
+    func editAddon(_ id: Int, _ edit: (inout [String: Any]) -> Void) throws {
+        try editConfig { c in
+            var addons = c["addons"] as? [[String: Any]] ?? []
+            if let i = addons.firstIndex(where: { $0["id"] as? Int == id }) { edit(&addons[i]) }
+            c["addons"] = addons
+        }
+    }
+
     // MARK: Reading back what the app did
 
     /// Lines of installs.jsonl: what the stub installer was asked to install.

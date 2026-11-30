@@ -20,6 +20,8 @@ final class Model {
     private var scanning = false
     /// Shown under the background-check setting when turning it on didn't work.
     var backgroundCheckProblem: String?
+    /// The addons the last automatic update installed (for the background check's notification).
+    private(set) var lastAutoUpdated: [TrackedAddon] = []
 
     // Production dependencies by default; tests inject fakes.
     private let makeAPI: (String) -> CurseForgeClient
@@ -32,6 +34,8 @@ final class Model {
     let chooseFolder: @MainActor (URL) -> URL?
     private let scheduler: BackgroundScheduler
     private let notifier: UpdateNotifier
+    /// Waits between automatic checks while the app is open; tests pass one that returns at once.
+    private let sleep: (Duration) async throws -> Void
 
     init(makeAPI: @escaping (String) -> CurseForgeClient = { CurseForgeAPI(apiKey: $0) },
          keyStore: KeyStore = SystemKeyStore(),
@@ -41,8 +45,10 @@ final class Model {
          now: @escaping () -> Date = Date.init,
          chooseFolder: @escaping @MainActor (URL) -> URL? = FolderPicker.openPanel,
          scheduler: BackgroundScheduler = LaunchAgentScheduler(),
-         notifier: UpdateNotifier = SystemNotifier()) {
+         notifier: UpdateNotifier = SystemNotifier(),
+         sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.makeAPI = makeAPI
+        self.sleep = sleep
         self.scheduler = scheduler
         self.notifier = notifier
         self.chooseFolder = chooseFolder
@@ -137,6 +143,31 @@ final class Model {
 
     var updatable: [TrackedAddon] { config.addons.filter { status[$0.id] == .updateAvailable } }
 
+    // MARK: Automatic updates
+
+    var autoUpdates: Bool { config.autoUpdate == true }
+
+    /// Turns automatic updates on or off. Turning them on installs anything already waiting.
+    func setAutoUpdate(_ on: Bool) async {
+        config.autoUpdate = on ? true : nil
+        save()
+        if on, !updatable.isEmpty { await updateAll(automatic: true) }
+    }
+
+    /// How often the open app checks again while automatic updates are on: the background-check
+    /// interval if that's set, otherwise every few hours. Nil while they're off.
+    var autoCheckHours: Int? { autoUpdates ? (config.backgroundCheckHours ?? BackgroundCheck.defaultHours) : nil }
+
+    /// Keeps checking (and so updating) every `autoCheckHours` while the app is open. The view runs
+    /// this as a task that restarts whenever the setting changes; returns once they're turned off.
+    func keepUpToDateWhileOpen() async {
+        while let hours = autoCheckHours {
+            do { try await sleep(.seconds(hours * 3600)) } catch { return }
+            guard autoCheckHours != nil else { return }
+            await refresh()
+        }
+    }
+
     func save() { configStore.save(config) }
 
     func reimportFromCurseForge() {
@@ -148,8 +179,15 @@ final class Model {
         message = new.isEmpty ? "Nothing new to import." : "Imported \(new.count) addons."
     }
 
+    /// Asks CurseForge for the newest files. With automatic updates on, installs what it finds.
     func checkForUpdates() async {
-        guard hasKey, !config.addons.isEmpty, !checking else { return }
+        guard await findUpdates(), autoUpdates, !updatable.isEmpty else { return }
+        await updateAll(automatic: true)
+    }
+
+    /// The check itself. False if it couldn't run or failed.
+    private func findUpdates() async -> Bool {
+        guard hasKey, !config.addons.isEmpty, !checking else { return false }
         checking = true; message = nil
         defer { checking = false }
         do {
@@ -171,8 +209,10 @@ final class Model {
             lastChecked = now()
             let n = updatable.count
             message = n == 0 ? "Everything is up to date." : "\(n) update\(n == 1 ? "" : "s") available."
+            return true
         } catch {
             message = error.localizedDescription
+            return false
         }
     }
 
@@ -257,7 +297,8 @@ final class Model {
 
     /// Installs the latest file of `addon`. Update All passes `saving: false` and saves once at
     /// the end, rather than rewriting the whole config after every addon.
-    func update(_ addon: TrackedAddon, saving: Bool = true) async {
+    /// `automatic`: installed by auto-update, which the row then mentions; a manual update clears that.
+    func update(_ addon: TrackedAddon, saving: Bool = true, automatic: Bool = false) async {
         guard let file = latest[addon.id] else { return }
         status[addon.id] = .working
         do {
@@ -269,6 +310,7 @@ final class Model {
                 updated.version = file.displayName
                 updated.fileDate = file.fileDate
                 updated.folders = folders
+                updated.autoUpdatedAt = automatic ? now() : nil
                 config.addons[i] = updated
             }
             if saving { save() }
@@ -280,11 +322,21 @@ final class Model {
         }
     }
 
-    func updateAll() async {
-        for a in updatable { await update(a, saving: false) }
+    func updateAll(automatic: Bool = false) async {
+        let list = updatable
+        for a in list { await update(a, saving: false, automatic: automatic) }
         save()
         let failed = config.addons.filter { if case .failed = status[$0.id] { return true }; return false }
-        message = failed.isEmpty ? "All updates installed." : "\(failed.count) update(s) failed."
+        if automatic {
+            let done = Set(list.map(\.id)).subtracting(failed.map(\.id))
+            lastAutoUpdated = config.addons.filter { done.contains($0.id) }
+            let n = lastAutoUpdated.count
+            let updated = "Updated \(n) addon\(n == 1 ? "" : "s") automatically."
+            let failures = "\(failed.count) update\(failed.count == 1 ? "" : "s") failed."
+            message = failed.isEmpty ? updated : n == 0 ? failures : "\(updated) \(failures)"
+        } else {
+            message = failed.isEmpty ? "All updates installed." : "\(failed.count) update(s) failed."
+        }
         PerfProbe.mark("updateAll.done")
     }
 

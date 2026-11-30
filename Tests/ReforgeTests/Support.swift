@@ -202,7 +202,9 @@ final class TestEnv {
 
     deinit { try? FileManager.default.removeItem(at: dir) }
 
-    func makeModel(installer: AddonInstaller? = nil) -> Model {
+    /// `sleep` stands in for the wait between automatic checks; by default it ends the loop at once.
+    func makeModel(installer: AddonInstaller? = nil,
+                   sleep: @escaping (Duration) async throws -> Void = { _ in throw CancellationError() }) -> Model {
         let api = self.api
         return Model(makeAPI: { api.key = $0; return api },
                      keyStore: keys,
@@ -212,7 +214,8 @@ final class TestEnv {
                      now: { fixedNow },
                      chooseFolder: { _ in nil },
                      scheduler: scheduler,
-                     notifier: notifier)
+                     notifier: notifier,
+                     sleep: sleep)
     }
 
     func makeFolder(_ name: String, marker: String = "old") throws {

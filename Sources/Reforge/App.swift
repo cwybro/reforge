@@ -202,6 +202,8 @@ struct ContentView: View {
         .ignoresSafeArea()
         .sheet(isPresented: $showingAdd) { AddSheet(model: model) }
         .task { await model.refresh() }
+        // While automatic updates are on, check again every few hours (restarts when they change).
+        .task(id: model.autoCheckHours) { await model.keepUpToDateWhileOpen() }
         .task { if model.config.checkAppUpdates != false { await updater.check() } }
         .animation(.easeOut(duration: 0.25), value: updater.showsBanner)
     }
@@ -277,6 +279,7 @@ private struct AppBackground: View {
 private struct Header: View {
     @Bindable var model: Model
     @Binding var showingAdd: Bool
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         HStack(spacing: 10) {
@@ -288,6 +291,22 @@ private struct Header: View {
             Text("Reforge")
                 .font(.system(size: 20, weight: .heavy, design: .rounded))
                 .foregroundStyle(LinearGradient(colors: [.white, Theme.gold], startPoint: .top, endPoint: .bottom))
+            if model.autoUpdates {
+                Button { openSettings() } label: {
+                    Label("Auto-update on", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .foregroundStyle(Theme.cyan)
+                        .background(Capsule().fill(Theme.cyan.opacity(0.12)))
+                        .overlay(Capsule().strokeBorder(Theme.cyan.opacity(0.35)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("Reforge installs addon updates as soon as it finds them. Click to change this in Settings.")
+                .accessibilityIdentifier("header.autoUpdate")
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
             Spacer()
             Button { showingAdd = true } label: { Image(systemName: "plus") }
                 .buttonStyle(CircleIconButtonStyle())
@@ -312,6 +331,7 @@ private struct Header: View {
             .disabled(model.updatable.isEmpty)
             .accessibilityIdentifier("header.updateAll")
         }
+        .animation(.easeOut(duration: 0.2), value: model.autoUpdates)
         // Leave room for the window's close/minimise/zoom buttons on the left.
         .padding(.leading, 86)
         .padding(.trailing, 14)
@@ -382,7 +402,27 @@ private struct AddonRow: View {
         .accessibilityAction(named: "Uninstall (Move to Trash)") { model.remove(addon, deleteFiles: true) }
     }
 
-    @ViewBuilder private var versions: some View {
+    private var versions: some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            versionText
+            if let at = addon.autoUpdatedAt {
+                // Re-renders once a minute so "x minutes ago" stays current.
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    Label(AutoUpdateLabel.text(since: at, now: context.date), systemImage: "arrow.triangle.2.circlepath")
+                        // Icon on the right edge so it lines up from row to row whatever the
+                        // length of the text.
+                        .labelStyle(TrailingIconLabelStyle())
+                }
+                .font(.system(size: 10.5, design: .rounded))
+                .foregroundStyle(Theme.cyan.opacity(0.6))
+                .lineLimit(1)
+                .help("Updated automatically \(at.formatted(date: .abbreviated, time: .shortened))")
+                .accessibilityIdentifier("addonRow.\(addon.id).autoUpdated")
+            }
+        }
+    }
+
+    @ViewBuilder private var versionText: some View {
         let font = Font.system(size: 12, design: .rounded)
         if hasUpdate, let latest {
             HStack(spacing: 6) {
@@ -902,6 +942,15 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings.gameVersion")
             Toggle("Include beta/alpha releases", isOn: $model.config.allowPrerelease)
                 .accessibilityIdentifier("settings.prerelease")
+            Toggle("Update addons automatically", isOn: Binding(
+                get: { model.autoUpdates },
+                set: { on in Task { await model.setAutoUpdate(on) } }))
+                .accessibilityIdentifier("settings.autoUpdate")
+            Text(model.config.backgroundCheckHours != nil
+                 ? "Installs updates as soon as Reforge finds them, including during background checks."
+                 : "Installs updates as soon as Reforge finds them: when it opens, and every \(BackgroundCheck.defaultHours) hours while it's open.")
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("settings.autoUpdateNote")
             Toggle("Check for updates while Reforge is closed", isOn: Binding(
                 get: { model.config.backgroundCheckHours != nil },
                 set: { on in Task { await model.setBackgroundChecks(hours: on ? BackgroundCheck.defaultHours : nil) } }))
@@ -922,8 +971,11 @@ struct SettingsView: View {
                 Text(problem).font(.caption).foregroundStyle(.orange)
                     .accessibilityIdentifier("settings.backgroundCheckProblem")
             } else {
-                Text("Sends a notification when updates are available. Nothing is downloaded until you open Reforge.")
+                Text(model.autoUpdates
+                     ? "Installs the updates it finds and sends a notification saying what it updated."
+                     : "Sends a notification when updates are available. Nothing is downloaded until you open Reforge.")
                     .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("settings.backgroundCheckNote")
             }
             Button("Import Addons from CurseForge App") { model.reimportFromCurseForge() }
                 .accessibilityIdentifier("settings.import")
@@ -978,5 +1030,25 @@ struct WindowCloseObserver: NSViewRepresentable {
         }
 
         deinit { if let token { NotificationCenter.default.removeObserver(token) } }
+    }
+}
+
+/// The row's note for an addon that auto-update installed, e.g. "Auto-updated 3 hours ago".
+struct TrailingIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.title
+            configuration.icon
+        }
+    }
+}
+
+enum AutoUpdateLabel {
+    static func text(since date: Date, now: Date, locale: Locale = .current) -> String {
+        guard now.timeIntervalSince(date) >= 60 else { return "Auto-updated just now" }
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        f.locale = locale
+        return "Auto-updated " + f.localizedString(for: date, relativeTo: now)
     }
 }

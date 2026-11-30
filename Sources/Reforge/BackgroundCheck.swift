@@ -6,8 +6,9 @@ import UserNotifications
 //
 // When turned on in Settings, a per-user LaunchAgent runs this same executable with
 // `--background-check` every few hours. That run loads the saved settings and API key, asks
-// CurseForge whether anything is newer (it never downloads or installs), posts one notification
-// if there's something it hasn't mentioned yet, and exits. Nothing stays running between checks.
+// CurseForge whether anything is newer, posts one notification if there's something it hasn't
+// mentioned yet, and exits. With automatic updates on, it installs the updates first and the
+// notification says what it updated. Nothing stays running between checks.
 
 /// Runs the background check on a schedule, or stops it.
 protocol BackgroundScheduler {
@@ -34,7 +35,7 @@ enum BackgroundCheck {
     }
 
     enum Outcome: Equatable {
-        case disabled, skipped, failed, nothingNew, notified(String)
+        case disabled, skipped, failed, nothingNew, notified(String), autoUpdated(String)
     }
 
     /// One check. `appIsOpen`: the window already shows updates, so don't notify.
@@ -44,6 +45,8 @@ enum BackgroundCheck {
         guard !model.needsOnboarding, model.hasKey, !model.config.addons.isEmpty, !appIsOpen else { return .skipped }
         await model.checkForUpdates()
         guard model.lastChecked != nil else { return .failed }
+
+        if model.autoUpdates { return await reportAutoUpdate(model: model, stateFile: stateFile, notifier: notifier) }
 
         var current: [Int: Int] = [:]
         for a in model.updatable { if let f = model.latest[a.id] { current[a.id] = f.id } }
@@ -59,6 +62,30 @@ enum BackgroundCheck {
         return .notified(body)
     }
 
+    /// With automatic updates on, the check has already installed what it found: say what it
+    /// updated, and which updates failed (each failure once, like available updates).
+    @MainActor
+    private static func reportAutoUpdate(model: Model, stateFile: URL, notifier: UpdateNotifier) async -> Outcome {
+        let failed = model.config.addons.filter { if case .failed = model.status[$0.id] { return true }; return false }
+        var current: [Int: Int] = [:]
+        for a in failed { if let f = model.latest[a.id] { current[a.id] = f.id } }
+        let old = loadState(stateFile)
+        let freshFailures = failed.filter { old.notified[$0.id] != current[$0.id] }
+        let new = State(notified: current)
+        if new != old { saveState(new, to: stateFile) }
+
+        var parts: [String] = []
+        if !model.lastAutoUpdated.isEmpty { parts.append(updatedMessage(for: model.lastAutoUpdated.map(\.name))) }
+        if !freshFailures.isEmpty {
+            parts.append(freshFailures.count == 1 ? "\(freshFailures[0].name) couldn't be updated."
+                                                  : "\(freshFailures.count) addons couldn't be updated.")
+        }
+        guard !parts.isEmpty else { return .nothingNew }
+        let body = parts.joined(separator: " ")
+        await notifier.post(title: model.lastAutoUpdated.isEmpty ? "Addon updates failed" : "Addons updated", body: body)
+        return .autoUpdated(body)
+    }
+
     /// "Alpha has an update." / "Alpha and Bravo have updates." / "Alpha, Bravo and 3 more have updates."
     static func message(for names: [String]) -> String {
         switch names.count {
@@ -66,6 +93,16 @@ enum BackgroundCheck {
         case 1: return "\(names[0]) has an update."
         case 2: return "\(names[0]) and \(names[1]) have updates."
         default: return "\(names[0]), \(names[1]) and \(names.count - 2) more have updates."
+        }
+    }
+
+    /// "Reforge updated Alpha." / "Reforge updated Alpha and Bravo." / "Reforge updated Alpha, Bravo and 3 more."
+    static func updatedMessage(for names: [String]) -> String {
+        switch names.count {
+        case 0: return ""
+        case 1: return "Reforge updated \(names[0])."
+        case 2: return "Reforge updated \(names[0]) and \(names[1])."
+        default: return "Reforge updated \(names[0]), \(names[1]) and \(names.count - 2) more."
         }
     }
 
