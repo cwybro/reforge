@@ -98,6 +98,29 @@ struct AutoUpdateTests {
         #expect(model.autoCheckHours == nil)
     }
 
+    @Test func howOftenIsKeptWhileBackgroundChecksAreOff() async throws {
+        let env = try env()
+        let model = env.makeModel()
+        await model.setCheckInterval(12)
+        #expect(model.autoCheckHours == 12)
+        #expect(env.scheduler.calls.isEmpty, "background checks stay off")
+        #expect(env.store.config?.checkHours == 12)
+        #expect(env.store.config?.backgroundCheckHours == nil)
+
+        // Turning background checks on (as the switch does) uses the interval already picked.
+        await model.setBackgroundChecks(hours: model.checkInterval)
+        #expect(env.scheduler.calls == [12])
+        // With them on, changing it reschedules them, and the open app follows.
+        await model.setCheckInterval(24)
+        #expect(env.scheduler.calls == [12, 24])
+        #expect(env.store.config?.backgroundCheckHours == 24)
+        #expect(model.autoCheckHours == 24)
+        // Turned off again, the interval is remembered.
+        await model.setBackgroundChecks(hours: nil)
+        #expect(model.checkInterval == 24)
+        #expect(model.autoCheckHours == 24)
+    }
+
     @Test func keepsCheckingWhileOpen() async throws {
         let env = try env()
         env.store.config?.backgroundCheckHours = 3

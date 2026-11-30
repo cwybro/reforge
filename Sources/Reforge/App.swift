@@ -920,80 +920,29 @@ struct SettingsView: View {
     var updater: AppUpdater = .inert
 
     var body: some View {
-        Form {
-            SecureField("CurseForge API key", text: $model.apiKey)
-                .onSubmit { model.saveAPIKey() }
-                .accessibilityIdentifier("settings.key")
-            HStack {
-                TextField("AddOns folder", text: $model.config.addonsPath)
-                    .accessibilityIdentifier("settings.folder")
-                Button("Choose…") {
-                    if let u = model.chooseFolder(model.addonsDir) { model.config.addonsPath = u.path }
-                }
-                .accessibilityIdentifier("settings.chooseFolder")
-            }
-            Picker("Game version", selection: $model.config.gameVersionTypeId) {
-                Text("Retail").tag(517)
-                Text("Classic Era").tag(67408)
-                Text("Mists Classic").tag(79434)
-                Text("Anniversary").tag(73246)
-            }
-            .adjustable($model.config.gameVersionTypeId, through: [517, 67408, 79434, 73246])
-            .accessibilityIdentifier("settings.gameVersion")
-            Toggle("Include beta/alpha releases", isOn: $model.config.allowPrerelease)
-                .accessibilityIdentifier("settings.prerelease")
-            Toggle("Update addons automatically", isOn: Binding(
-                get: { model.autoUpdates },
-                set: { on in Task { await model.setAutoUpdate(on) } }))
-                .accessibilityIdentifier("settings.autoUpdate")
-            Text(model.config.backgroundCheckHours != nil
-                 ? "Installs updates as soon as Reforge finds them, including during background checks."
-                 : "Installs updates as soon as Reforge finds them: when it opens, and every \(BackgroundCheck.defaultHours) hours while it's open.")
-                .font(.caption).foregroundStyle(.secondary)
-                .accessibilityIdentifier("settings.autoUpdateNote")
-            Toggle("Check for updates while Reforge is closed", isOn: Binding(
-                get: { model.config.backgroundCheckHours != nil },
-                set: { on in Task { await model.setBackgroundChecks(hours: on ? BackgroundCheck.defaultHours : nil) } }))
-                .accessibilityIdentifier("settings.backgroundCheck")
-            Picker("Check", selection: Binding(
-                get: { model.config.backgroundCheckHours ?? BackgroundCheck.defaultHours },
-                set: { hours in Task { await model.setBackgroundChecks(hours: hours) } })) {
-                ForEach(BackgroundCheck.intervals, id: \.self) { h in
-                    Text(h == 24 ? "Once a day" : h == 1 ? "Every hour" : "Every \(h) hours").tag(h)
-                }
-            }
-            .disabled(model.config.backgroundCheckHours == nil)
-            .adjustable(Binding(
-                get: { model.config.backgroundCheckHours ?? BackgroundCheck.defaultHours },
-                set: { hours in Task { await model.setBackgroundChecks(hours: hours) } }), through: BackgroundCheck.intervals)
-            .accessibilityIdentifier("settings.backgroundInterval")
-            if let problem = model.backgroundCheckProblem {
-                Text(problem).font(.caption).foregroundStyle(.orange)
-                    .accessibilityIdentifier("settings.backgroundCheckProblem")
-            } else {
-                Text(model.autoUpdates
-                     ? "Installs the updates it finds and sends a notification saying what it updated."
-                     : "Sends a notification when updates are available. Nothing is downloaded until you open Reforge.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("settings.backgroundCheckNote")
-            }
-            Button("Import Addons from CurseForge App") { model.reimportFromCurseForge() }
-                .accessibilityIdentifier("settings.import")
-            if updater.isSupported {
-                Toggle("Check for Reforge updates", isOn: Binding(
-                    get: { model.config.checkAppUpdates != false },
-                    set: { on in
-                        model.config.checkAppUpdates = on
-                        model.save()
-                        if on { Task { await updater.check() } }
-                    }))
-                    .accessibilityIdentifier("settings.appUpdates")
-                Text("Looks for a new release on GitHub when Reforge opens (you're on \(updater.currentVersion)).")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 18) {
+            // In the title bar, beside the close/minimise/zoom buttons, like the main window's title.
+            Text("Settings")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .foregroundStyle(LinearGradient(colors: [.white, Theme.gold], startPoint: .top, endPoint: .bottom))
+                .shadow(color: Theme.gold.opacity(0.35), radius: 10)
+                .frame(height: 52)
+                .padding(.leading, 64)
+                .padding(.bottom, -6)
+            curseForge
+            updates
+            reforge
         }
-        .padding(20)
-        .frame(width: 520)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 24)
+        // Starts at the top of the window rather than under the 52pt title bar (the window would
+        // otherwise grow by the title bar's height).
+        .padding(.top, -SettingsWindowStyle.titlebarHeight)
+        .frame(width: 560)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(AppBackground())
+        .background(SettingsWindowStyle())
+        .animation(.easeOut(duration: 0.2), value: checksOnASchedule)
         .onDisappear { model.saveAPIKey(); model.save() }
         // SwiftUI keeps the Settings window's view alive when it's closed, so onDisappear doesn't
         // fire then. Save a key typed without pressing Return when its window closes.
@@ -1001,6 +950,303 @@ struct SettingsView: View {
         .onChange(of: model.config.addonsPath) { model.save() }
         .onChange(of: model.config.gameVersionTypeId) { model.save() }
         .onChange(of: model.config.allowPrerelease) { model.save() }
+    }
+
+    private var curseForge: some View {
+        SettingsSection("CurseForge") {
+            SettingsRow("API key", stacked: true) {
+                SecureField("Paste your API key", text: $model.apiKey)
+                    .settingsField()
+                    .onSubmit { model.saveAPIKey() }
+                    .accessibilityIdentifier("settings.key")
+            }
+            RowDivider()
+            SettingsRow("AddOns folder", stacked: true) {
+                HStack(spacing: 8) {
+                    TextField("AddOns folder", text: $model.config.addonsPath)
+                        .settingsField()
+                        .accessibilityIdentifier("settings.folder")
+                    Button("Choose…") {
+                        if let u = model.chooseFolder(model.addonsDir) { model.config.addonsPath = u.path }
+                    }
+                    .buttonStyle(PillButtonStyle())
+                    .accessibilityIdentifier("settings.chooseFolder")
+                }
+            }
+            RowDivider()
+            SettingsRow("Game version") {
+                Picker("Game version", selection: $model.config.gameVersionTypeId) {
+                    Text("Retail").tag(517)
+                    Text("Classic Era").tag(67408)
+                    Text("Mists Classic").tag(79434)
+                    Text("Anniversary").tag(73246)
+                }
+                .labelsHidden()
+                .fixedSize()
+                .adjustable($model.config.gameVersionTypeId, through: [517, 67408, 79434, 73246])
+                .accessibilityIdentifier("settings.gameVersion")
+            }
+            RowDivider()
+            SettingsRow("Include beta and alpha releases") {
+                Toggle("Include beta and alpha releases", isOn: $model.config.allowPrerelease)
+                    .settingsSwitch()
+                    .accessibilityIdentifier("settings.prerelease")
+            }
+        }
+    }
+
+    private var updates: some View {
+        SettingsSection("Addon updates") {
+            SettingsRow("Update addons automatically", note: {
+                SettingsNote(model.config.backgroundCheckHours != nil
+                             ? "Installs updates as soon as Reforge finds them, including during background checks."
+                             : "Installs updates as soon as Reforge finds them: when it opens, and \(Self.interval(model.checkInterval)) while it's open.")
+                    .accessibilityIdentifier("settings.autoUpdateNote")
+            }) {
+                Toggle("Update addons automatically", isOn: Binding(
+                    get: { model.autoUpdates },
+                    set: { on in Task { await model.setAutoUpdate(on) } }))
+                    .settingsSwitch()
+                    .accessibilityIdentifier("settings.autoUpdate")
+            }
+            RowDivider()
+            SettingsRow("Check while Reforge is closed", note: {
+                if let problem = model.backgroundCheckProblem {
+                    SettingsNote(problem, color: .orange)
+                        .accessibilityIdentifier("settings.backgroundCheckProblem")
+                } else {
+                    SettingsNote(model.autoUpdates
+                                 ? "Installs the updates it finds and sends a notification saying what it updated."
+                                 : "Sends a notification when updates are available. Nothing is downloaded until you open Reforge.")
+                        .accessibilityIdentifier("settings.backgroundCheckNote")
+                }
+            }) {
+                Toggle("Check for updates while Reforge is closed", isOn: Binding(
+                    get: { model.config.backgroundCheckHours != nil },
+                    set: { on in Task { await model.setBackgroundChecks(hours: on ? model.checkInterval : nil) } }))
+                    .settingsSwitch()
+                    .accessibilityIdentifier("settings.backgroundCheck")
+            }
+            RowDivider()
+            SettingsRow("How often") {
+                Picker("How often", selection: intervalBinding) {
+                    ForEach(BackgroundCheck.intervals, id: \.self) { h in
+                        Text(Self.interval(h).prefix(1).uppercased() + Self.interval(h).dropFirst()).tag(h)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .disabled(!checksOnASchedule)
+                .adjustable(intervalBinding, through: BackgroundCheck.intervals)
+                .accessibilityIdentifier("settings.backgroundInterval")
+            }
+            .opacity(checksOnASchedule ? 1 : 0.45)
+        }
+    }
+
+    /// Either switch makes Reforge check on the "How often" schedule.
+    private var checksOnASchedule: Bool { model.config.backgroundCheckHours != nil || model.autoUpdates }
+
+    private var intervalBinding: Binding<Int> {
+        Binding(get: { model.checkInterval }, set: { hours in Task { await model.setCheckInterval(hours) } })
+    }
+
+    /// "every hour", "every 6 hours", "once a day".
+    static func interval(_ hours: Int) -> String {
+        hours == 24 ? "once a day" : hours == 1 ? "every hour" : "every \(hours) hours"
+    }
+
+    private var reforge: some View {
+        SettingsSection("Reforge") {
+            if updater.isSupported {
+                SettingsRow("Check for Reforge updates", note: {
+                    SettingsNote("Looks for a new release on GitHub when Reforge opens. You're on \(updater.currentVersion).")
+                }) {
+                    Toggle("Check for Reforge updates", isOn: Binding(
+                        get: { model.config.checkAppUpdates != false },
+                        set: { on in
+                            model.config.checkAppUpdates = on
+                            model.save()
+                            if on { Task { await updater.check() } }
+                        }))
+                        .settingsSwitch()
+                        .accessibilityIdentifier("settings.appUpdates")
+                }
+                RowDivider()
+            }
+            SettingsRow("Addons from the CurseForge app", note: {
+                SettingsNote("Tracks the addons the CurseForge app installed, so Reforge can update them.")
+            }) {
+                Button("Import") { model.reimportFromCurseForge() }
+                    .buttonStyle(PillButtonStyle())
+                    .accessibilityLabel("Import Addons from CurseForge App")
+                    .accessibilityIdentifier("settings.import")
+            }
+        }
+    }
+}
+
+/// A titled card of settings rows.
+private struct SettingsSection<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title.uppercased())
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .tracking(1.1)
+                .foregroundStyle(Theme.cyan.opacity(0.7))
+                .padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 0) { content }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 2)
+                .background(Card())
+        }
+    }
+}
+
+/// One setting: its name (and an optional note that wraps) on the left, the control on the right,
+/// or under the name when `stacked` (for fields that need the full width).
+private struct SettingsRow<Note: View, Control: View>: View {
+    let title: String
+    var stacked = false
+    @ViewBuilder let note: Note
+    @ViewBuilder let control: Control
+
+    init(_ title: String, stacked: Bool = false, @ViewBuilder note: () -> Note = { EmptyView() },
+         @ViewBuilder control: () -> Control) {
+        self.title = title
+        self.stacked = stacked
+        self.note = note()
+        self.control = control()
+    }
+
+    var body: some View {
+        Group {
+            if stacked {
+                VStack(alignment: .leading, spacing: 7) {
+                    label
+                    control
+                }
+            } else {
+                HStack(alignment: .center, spacing: 16) {
+                    label
+                    Spacer(minLength: 0)
+                    control
+                }
+            }
+        }
+        .padding(.vertical, 11)
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
+                .fixedSize(horizontal: false, vertical: true)
+            note
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct SettingsNote: View {
+    let text: String
+    var color: Color = .white.opacity(0.5)
+
+    init(_ text: String, color: Color = .white.opacity(0.5)) {
+        self.text = text
+        self.color = color
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11.5))
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct RowDivider: View {
+    var body: some View { Rectangle().fill(.white.opacity(0.07)).frame(height: 1) }
+}
+
+/// Small capsule button for secondary actions (Choose…, Import).
+struct PillButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, 14).padding(.vertical, 6)
+            .background(Capsule().fill(Theme.magenta.opacity(configuration.isPressed ? 0.35 : 0.22)))
+            .overlay(Capsule().strokeBorder(Theme.magenta.opacity(0.45)))
+            .opacity(isEnabled ? 1 : 0.4)
+            .contentShape(Capsule())
+    }
+}
+
+private extension View {
+    func settingsField() -> some View {
+        textFieldStyle(.plain)
+            .font(.system(size: 12.5, design: .rounded))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.black.opacity(0.25)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.12)))
+    }
+
+    func settingsSwitch() -> some View {
+        labelsHidden().toggleStyle(.switch).controlSize(.small)
+    }
+}
+
+/// Settings draws its own title and backdrop, so the title bar is see-through and the content
+/// runs under it, like the main window.
+private struct SettingsWindowStyle: NSViewRepresentable {
+    /// Height of the unified title bar the empty toolbar gives the window.
+    static let titlebarHeight: CGFloat = 52
+
+    func makeNSView(context: Context) -> NSView { Styler() }
+    func updateNSView(_ view: NSView, context: Context) { (view as? Styler)?.apply() }
+
+    final class Styler: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+            // SwiftUI sets up the Settings window's title bar after this; style it again after.
+            DispatchQueue.main.async { [weak self] in self?.apply() }
+        }
+
+        func apply() {
+            guard let window else { return }
+            window.styleMask.insert(.fullSizeContentView)
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.backgroundColor = NSColor(Theme.navy)
+            // Like the main window: an empty toolbar is what makes the title bar see-through.
+            if window.toolbar == nil {
+                let toolbar = NSToolbar(identifier: "reforge.settings.titlebar")
+                toolbar.showsBaselineSeparator = false
+                window.toolbar = toolbar
+            }
+            window.toolbarStyle = .unified
+            // The content runs under the title bar, and SwiftUI's view is stacked above the
+            // title bar's (AppKit keeps that order), hiding the close/minimise/zoom buttons. Raise
+            // the title bar's layer instead.
+            if let titlebar = window.standardWindowButton(.closeButton)?.superview?.superview {
+                titlebar.wantsLayer = true
+                titlebar.layer?.zPosition = 1
+            }
+        }
     }
 }
 

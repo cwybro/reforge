@@ -129,6 +129,7 @@ final class Model {
         do {
             try scheduler.set(hours: hours)
             config.backgroundCheckHours = hours
+            if let hours { config.checkHours = hours }
             save()
         } catch {
             backgroundCheckProblem = "Couldn't schedule background checks: \(error.localizedDescription)"
@@ -154,9 +155,22 @@ final class Model {
         if on, !updatable.isEmpty { await updateAll(automatic: true) }
     }
 
-    /// How often the open app checks again while automatic updates are on: the background-check
-    /// interval if that's set, otherwise every few hours. Nil while they're off.
-    var autoCheckHours: Int? { autoUpdates ? (config.backgroundCheckHours ?? BackgroundCheck.defaultHours) : nil }
+    /// The "How often" interval in Settings, used by background checks and, while automatic
+    /// updates are on, by the open app.
+    var checkInterval: Int { config.backgroundCheckHours ?? config.checkHours ?? BackgroundCheck.defaultHours }
+
+    /// Sets the "How often" interval, rescheduling background checks if they're on.
+    func setCheckInterval(_ hours: Int) async {
+        if config.backgroundCheckHours != nil {
+            await setBackgroundChecks(hours: hours)
+        } else {
+            config.checkHours = hours
+            save()
+        }
+    }
+
+    /// How often the open app checks again while automatic updates are on; nil while they're off.
+    var autoCheckHours: Int? { autoUpdates ? checkInterval : nil }
 
     /// Keeps checking (and so updating) every `autoCheckHours` while the app is open. The view runs
     /// this as a task that restarts whenever the setting changes; returns once they're turned off.

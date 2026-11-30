@@ -15,6 +15,35 @@ private let autoOn: (E2EFixture) throws -> Void = { fx in try fx.editConfig { $0
 
 @Suite("Automatic updates", .serialized, .enabled(if: ProcessInfo.processInfo.environment["REFORGE_E2E"] == "1"))
 struct AutoUpdateE2ETests {
+    /// "How often" is enabled when either switch is on, and is remembered when background checks
+    /// are off so automatic updates can use it.
+    @Test func howOftenWorksWithEitherSwitch() async throws {
+        try await withReforge(.tracking) { app, fx in
+            try await openSettings(app)
+            let interval = try await app.element("settings.backgroundInterval")
+            #expect(interval.bool(kAXEnabledAttribute) == false, "both switches off")
+
+            try await app.press("settings.autoUpdate")
+            try await app.waitFor("How often enabled") { interval.bool(kAXEnabledAttribute) == true }
+            try await app.perform(kAXIncrementAction, on: "settings.backgroundInterval")
+            try await app.waitFor("12 hours saved") { fx.config["checkHours"] as? Int == 12 }
+            try await app.waitForText("settings.autoUpdateNote", containing: "every 12 hours while it's open")
+            #expect(fx.scheduledHours == nil, "background checks stay off")
+            #expect(fx.config["backgroundCheckHours"] == nil)
+
+            try await app.press("settings.backgroundCheck")
+            try await app.waitFor("background checks every 12 hours") {
+                fx.scheduledHours == 12 && fx.config["backgroundCheckHours"] as? Int == 12
+            }
+
+            try await app.press("settings.autoUpdate")
+            try await app.waitFor("auto-update off") { fx.config["autoUpdate"] == nil }
+            #expect(interval.bool(kAXEnabledAttribute) == true, "background checks still on")
+            try await app.press("settings.backgroundCheck")
+            try await app.waitFor("How often disabled") { interval.bool(kAXEnabledAttribute) == false }
+        }
+    }
+
     @Test func turnOnInSettingsInstallsAndShowsItThenOff() async throws {
         try await withReforge(.tracking) { app, fx in
             try await app.element("addonRow.\(Mods.alpha).update")

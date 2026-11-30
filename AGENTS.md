@@ -49,6 +49,10 @@ works as expected from the start and later changes can't silently break it. Cove
   item, with assertions on what the user sees *and* on the resulting state (saved config, key,
   recorded installs/uninstalls, opened links).
 - **Every state:** empty, loading-to-loaded, error with its retry, and disabled/enabled conditions.
+- **No cut-off text:** call `app.expectNoCutOffText(_:)` on each new screen and in its states with
+  the longest text (`LayoutTests.swift`). It measures every label in its real font and fails on
+  text that's truncated or sticks out of its window. Text shortened on purpose (long paths) goes
+  in `Layout.truncatesOnPurpose`.
 
 How (see `UXCoverageTests.swift` for examples):
 

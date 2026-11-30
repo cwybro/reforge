@@ -26,6 +26,9 @@ struct Config: Codable {
     var onboarded: Bool?
     /// How often to check for updates while the app is closed; nil = never (see BackgroundCheck).
     var backgroundCheckHours: Int?
+    /// The interval picked in Settings, kept while background checks are off so automatic updates
+    /// can use it too; nil = BackgroundCheck.defaultHours (see Model.checkInterval).
+    var checkHours: Int?
     /// Look for a newer Reforge on GitHub when the app opens; nil = on (see AppUpdate.swift).
     var checkAppUpdates: Bool?
     /// Install updates as soon as they're found; nil = off (see Model.checkForUpdates).
@@ -33,7 +36,7 @@ struct Config: Codable {
 
     enum CodingKeys: String, CodingKey {
         case legacyApiKey = "apiKey", addonsPath, gameVersionTypeId, allowPrerelease, addons, onboarded,
-             backgroundCheckHours, checkAppUpdates, autoUpdate
+             backgroundCheckHours, checkHours, checkAppUpdates, autoUpdate
     }
 }
 
