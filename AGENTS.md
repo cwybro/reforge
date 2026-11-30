@@ -73,11 +73,31 @@ How (see `UXCoverageTests.swift` for examples):
 
 Every push to `main` runs `.github/workflows/release.yml`: unit tests, a release build, and a GitHub
 release `v1.0.<commit count>` with `Reforge.zip`, which the app's updater installs
-(`Sources/Reforge/AppUpdate.swift`). So a push to main ships to users. `build.sh` stamps the same
+(`Sources/Reforge/AppUpdate.swift`). So a merge into main ships to users. `build.sh` stamps the same
 version locally, so a local build of a commit matches its release.
 
-## Before every push
+## Pull requests
 
-1. Run `make test` and `make e2e`. Both must pass.
-2. If anything fails, fix the cause (not the test, unless the test itself is wrong), then run
-   **both** suites again. Push only once both pass on the same commit.
+`main` is protected: no direct pushes (admins included). Every change lands through a pull request,
+and GitHub only lets it merge when:
+
+- the CI checks pass (`.github/workflows/ci.yml`: unit tests and release build, and E2E),
+- the branch is up to date with `main`,
+- it's merged with **squash** (the only merge method allowed; one commit per PR keeps the
+  release numbers counting changes).
+
+Workflow:
+
+1. Branch from the latest `main`, commit there, and run `make test` and `make e2e` locally first.
+   Both must pass. If anything fails, fix the cause (not the test, unless the test itself is
+   wrong), then run **both** suites again.
+2. Push the branch and open a pull request with `gh pr create`.
+3. Keep an eye on it until it's merged: when a CI check fails, read its log, fix the cause on the
+   branch, run both suites again locally and push. When `main` moves ahead, bring the branch up to
+   date (`gh pr update-branch`, or merge `main` in and resolve conflicts), which re-runs CI.
+   Answer review comments the same way.
+4. Merge only when the user asks, with `gh pr merge --squash --delete-branch`. Don't turn on
+   auto-merge unless asked.
+
+GitHub's macOS runners are sometimes out of capacity: a job that's cancelled with "not acquired
+by Runner" never ran, so re-run it (`gh run rerun <id>`) rather than changing code.
