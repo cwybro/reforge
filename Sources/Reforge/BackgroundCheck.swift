@@ -1,4 +1,5 @@
 import AppKit
+import Security
 import Foundation
 import UserNotifications
 
@@ -159,6 +160,11 @@ struct LaunchAgentScheduler: BackgroundScheduler {
     var executable = Bundle.main.executablePath ?? CommandLine.arguments[0]
     /// Dev mode passes its settings folder along so the check reads `.dev/`, not your real setup.
     var environment: [String: String] = DevMode.dir.map { ["REFORGE_DEV_DIR": $0.path] } ?? [:]
+    /// The running build's code signature (cdhash). launchd only lets an ad-hoc signed program
+    /// start an agent if it has the cdhash it had when the agent was loaded, so a new build (an
+    /// app update) must load the agent again. Saving it in the plist makes the plist change with
+    /// every build, which reloads the agent the next time the schedule is applied at launch.
+    var signature: String? = LaunchAgentScheduler.runningSignature()
     /// Runs launchctl with these arguments and returns its exit status.
     var launchctl: ([String]) -> Int32 = LaunchAgentScheduler.runLaunchctl
 
@@ -178,6 +184,8 @@ struct LaunchAgentScheduler: BackgroundScheduler {
             "LowPriorityIO": true,
             "Nice": 10,
         ]
+        var environment = environment
+        if let signature { environment["REFORGE_SIGNATURE"] = signature }
         if !environment.isEmpty { dict["EnvironmentVariables"] = environment }
         return try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
     }
@@ -200,6 +208,16 @@ struct LaunchAgentScheduler: BackgroundScheduler {
             try? fm.removeItem(at: plistFile)
             throw Failed()
         }
+    }
+
+    /// The cdhash of this process's code, as hex. Nil if it isn't signed.
+    static func runningSignature() -> String? {
+        var code: SecCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(unsafeBitCast(code, to: SecStaticCode.self), [], &info) == errSecSuccess,
+              let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return nil }
+        return hash.map { String(format: "%02x", $0) }.joined()
     }
 
     static func runLaunchctl(_ args: [String]) -> Int32 {

@@ -110,9 +110,9 @@ import Testing
 @Suite struct LaunchAgentSchedulerTests {
     final class Launchctl { var calls: [[String]] = []; var status: Int32 = 0 }
 
-    func make(_ dir: URL, _ lc: Launchctl, env: [String: String] = [:]) -> LaunchAgentScheduler {
+    func make(_ dir: URL, _ lc: Launchctl, env: [String: String] = [:], signature: String? = "aaaa") -> LaunchAgentScheduler {
         LaunchAgentScheduler(label: "test.reforge.update-check", agentsDir: dir, executable: "/Apps/Reforge.app/Contents/MacOS/Reforge",
-                             environment: env, launchctl: { lc.calls.append($0); return lc.status })
+                             environment: env, signature: signature, launchctl: { lc.calls.append($0); return lc.status })
     }
 
     func tempDir() throws -> URL {
@@ -144,6 +144,28 @@ import Testing
         // Already off: doesn't even run launchctl.
         try s.set(hours: nil)
         #expect(lc.calls.count == 3)
+    }
+
+    /// launchd pins an ad-hoc signed agent to the cdhash it was loaded with, so after an app
+    /// update the agent has to be loaded again or macOS kills the new build at launch.
+    @Test func reloadsTheAgentWhenTheBuildChanges() throws {
+        let dir = try tempDir(); defer { try? FileManager.default.removeItem(at: dir) }
+        let lc = Launchctl()
+        try make(dir, lc, signature: "aaaa").set(hours: 6)
+        try make(dir, lc, signature: "aaaa").set(hours: 6)
+        #expect(lc.calls.map(\.first) == ["bootout", "bootstrap"], "same build: left alone")
+
+        let updated = make(dir, lc, signature: "bbbb")
+        try updated.set(hours: 6)
+        #expect(lc.calls.map(\.first) == ["bootout", "bootstrap", "bootout", "bootstrap"], "new build: loaded again")
+        let plist = try #require(PropertyListSerialization.propertyList(from: Data(contentsOf: updated.plistFile), format: nil) as? [String: Any])
+        #expect((plist["EnvironmentVariables"] as? [String: String])?["REFORGE_SIGNATURE"] == "bbbb")
+        #expect(plist["StartInterval"] as? Int == 6 * 3600)
+    }
+
+    @Test func theRunningBuildHasASignature() {
+        let signature = LaunchAgentScheduler.runningSignature()
+        #expect(signature?.count == 40, "a SHA-1 length cdhash in hex")
     }
 
     @Test func failedLoadLeavesNoPlist() throws {
