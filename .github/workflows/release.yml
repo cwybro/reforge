@@ -1,4 +1,4 @@
-# Every push to main (a merge or a direct push) builds Reforge.app and publishes it as a GitHub
+# Every merge into main (squashed from a pull request; main takes no direct pushes) builds Reforge.app and publishes it as a GitHub
 # release tagged v1.0.<commits on main>. The app's updater looks for the newest of these releases
 # and installs its Reforge.zip (see Sources/Reforge/AppUpdate.swift).
 name: Release

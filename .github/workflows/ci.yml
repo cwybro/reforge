@@ -1,0 +1,45 @@
+# Checks every pull request into main. main is protected: changes land only through a pull
+# request whose checks pass on a branch that's up to date with main, merged with squash. The
+# merge then runs release.yml, which ships it to users.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same pull request replaces the run in progress.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests and build
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # build.sh stamps the version from the commit count
+
+      - name: Unit tests
+        run: make test
+
+      - name: Release build
+        run: ./build.sh release "$RUNNER_TEMP/out"
+
+  e2e:
+    name: E2E tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: E2E tests
+        run: make e2e
